@@ -191,3 +191,39 @@ Pre-Condition：
 Post-Condition：
 
 调用 print_pgdir() 输出页表信息，返回 0。
+
+## 模块二　创建并加载第一个用户进程（2410250 张浩正）
+
+**[PROMPT]** 在 `proc.c` 接通第一个用户程序，让它能进入用户态，退出后由 init 回收。
+
+**[RELY]** 沿用 `proc_init`、`kernel_thread`、镜像中嵌入的 ELF 和现有 trap 返回入口。页表按 Sv39 设置。
+
+**[GUARANTEE]** 补齐 `init_main`、`user_main`、`kernel_execve`、`do_execve`、`load_icode` 和 `do_wait`，核对 PCB 和内核栈的初始状态。
+
+**[SPECIFICATION]** 先检查 ELF 的段范围和权限，再装入数据，清零 BSS，建好用户栈。返回前设置入口、栈指针和 U 态。核对 hello 打出的 PID，并检查 init 能否收回进程和内存。
+
+## 模块三　复制用户进程（2410250 张浩正）
+
+**[PROMPT]** 把 Lab4 的 fork 补全，让父子进程都能从系统调用返回，各自运行。
+
+**[RELY]** 使用现有的 PCB、VMA、页表操作和亲属链表。按 `do_fork → copy_mm → dup_mmap → copy_range` 检查。
+
+**[GUARANTEE]** 普通 fork 复制用户页，带 `CLONE_VM` 时共享地址空间并增加引用。分配失败要收回已经申请的资源。
+
+**[SPECIFICATION]** 父进程拿到子 PID，子进程返回 0。让子进程改全局变量和栈变量，父进程等它退出后再读，检查原值、退出码和内存回收。
+
+## 模块四　退出、让出与终止（2410250 张浩正）
+
+**[PROMPT]** 实现 `do_exit`、`do_yield` 和 `do_kill`，把它们与 wait、调度和用户态 trap 返回接起来。
+
+**[RELY]** 使用 `PF_EXITING`、`need_resched`、`WT_CHILD` 和现有的唤醒接口。进程树和状态更新放在关中断的临界区。
+
+**[GUARANTEE]** exit 保存退出码，把孤儿交给 init；yield 请求调度；kill 标记目标并唤醒可中断的等待者。父进程负责最后回收子进程的内核栈和 PCB。
+
+**[SPECIFICATION]** 用 exit 检查等待和退出码，用 spin 或 waitkill 检查忙循环和等待中的进程能否结束。在 Ubuntu、QEMU 4.1.1 下运行原有 `make grade`，保留串口结果和评分截图。
+
+## 联调时的追问（2410250 张浩正）
+
+- 汇编器提示 `fence.i` 需要 `zifencei`。检查工具链默认架构，保留加载用户代码后的指令同步，在这一小段汇编里启用扩展，再编译。
+- 检查两个 VMA 共用上级页表时的退出回收。分别记录修改前后的空闲页数，定位最后一页在哪里丢了。
+- 原评分是 123/130，divzero 打印 0。对照 GCC 13 生成的 main 反汇编和 QEMU 串口，确认是否真的执行了除法。保留样例源码和评分条件，只调整这个程序的编译选项，再跑完整评分。

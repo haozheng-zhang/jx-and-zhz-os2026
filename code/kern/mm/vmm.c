@@ -202,9 +202,28 @@ out:
     return ret;
 }
 
-//lab5 function3 YOUR CODE 
-
-
+//lab5 function3 2410250
+int dup_mmap(struct mm_struct *to, struct mm_struct *from)
+{
+    list_entry_t *head = &from->mmap_list;
+    for (list_entry_t *le = list_prev(head); le != head; le = list_prev(le))
+    {
+        struct vma_struct *vma = le2vma(le, list_link);
+        struct vma_struct *copy = vma_create(vma->vm_start, vma->vm_end, vma->vm_flags);
+        if (copy == NULL)
+        {
+            return -E_NO_MEM;
+        }
+        // Register the VMA first so exit_mmap can unwind a partial copy.
+        insert_vma_struct(to, copy);
+        int ret = copy_range(to->pgdir, from->pgdir, copy->vm_start, copy->vm_end, 0);
+        if (ret != 0)
+        {
+            return ret;
+        }
+    }
+    return 0;
+}
 
 void exit_mmap(struct mm_struct *mm)
 {
@@ -348,7 +367,7 @@ bool user_mem_check(struct mm_struct *mm, uintptr_t addr, size_t len, bool write
             {
                 return 0;
             }
-            if (write && (vma->vm_flags & VM_STACK))
+            if (vma->vm_flags & VM_STACK)
             {
                 if (start < vma->vm_start + PGSIZE)
                 { // check stack start & size

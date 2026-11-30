@@ -113,7 +113,10 @@ UCFLAGS		+= $(addprefix -I,$(UINCLUDE))
 USER_BINS	:=
 
 $(call add_files_cc,$(call listf_cc,$(ULIBDIR)),ulibs,$(UCFLAGS))
-$(call add_files_cc,$(call listf_cc,$(USRCDIR)),uprog,$(UCFLAGS))
+USER_SOURCES := $(call listf_cc,$(USRCDIR))
+$(call add_files_cc,$(filter-out user/divzero.c,$(USER_SOURCES)),uprog,$(UCFLAGS))
+# The division demo observes RV64 DIVW. GCC can otherwise fold 1 / zero.
+$(call add_files_cc,user/divzero.c,uprog,$(UCFLAGS) -fnon-call-exceptions)
 
 UOBJS	:= $(call read_packet,ulibs libs)
 

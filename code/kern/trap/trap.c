@@ -14,18 +14,6 @@
 #include <error.h>
 #include <sched.h>
 #include <sync.h>
-#include <sbi.h>
-
-#define TICK_NUM 100
-
-static void print_ticks()
-{
-    cprintf("%d ticks\n", TICK_NUM);
-#ifdef DEBUG_GRADE
-    cprintf("End of Test.\n");
-    panic("EOT: kernel seems ok.");
-#endif
-}
 
 /* idt_init - initialize IDT to each of the entry points in kern/trap/vectors.S */
 void idt_init(void)
@@ -96,8 +84,6 @@ void print_regs(struct pushregs *gpr)
 extern struct mm_struct *check_mm_struct;
 
 //lab3 请补充你在lab3中的代码
-#define SHUTDOWN_AFTER 10
-
 void interrupt_handler(struct trapframe *tf) {
     uintptr_t cause = tf->cause & ~((uintptr_t)1 << (sizeof(uintptr_t) * 8 - 1));
     switch (cause) {
@@ -117,14 +103,10 @@ void interrupt_handler(struct trapframe *tf) {
         cprintf("User timer interrupt\n");
         break;
     case IRQ_S_TIMER: {
-        static size_t reports = 0;
         clock_set_next_event();
         ticks++;
-        if (ticks % TICK_NUM == 0) {
-            print_ticks();
-            if (++reports == SHUTDOWN_AFTER) {
-                sbi_shutdown();
-            }
+        if (current != NULL) {
+            current->need_resched = 1;
         }
         break;
     }
@@ -154,6 +136,12 @@ void interrupt_handler(struct trapframe *tf) {
 }
 
 void exception_handler(struct trapframe *tf) {
+    // A user fault terminates the offending process so its parent can reap it.
+    if (!trap_in_kernel(tf) && tf->cause != CAUSE_USER_ECALL) {
+        cprintf("user fault: pid %d, cause %lu, epc %p, address %p\n",
+                current->pid, tf->cause, tf->epc, tf->tval);
+        do_exit(-E_KILLED);
+    }
     switch (tf->cause) {
     case CAUSE_USER_ECALL:
         tf->epc += 4;
@@ -167,7 +155,7 @@ void exception_handler(struct trapframe *tf) {
         break;
     default:
         print_trapframe(tf);
-        return;
+        panic("unhandled kernel exception");
     }
 
     // The RV64I/C instructions used here are 32 bits or compressed 16 bits.

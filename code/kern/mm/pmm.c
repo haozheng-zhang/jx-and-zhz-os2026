@@ -312,70 +312,86 @@ void unmap_range(pde_t *pgdir, uintptr_t start, uintptr_t end)
     } while (start != 0 && start < end);
 }
 
+static bool
+page_table_empty(const pte_t *table)
+{
+    for (size_t i = 0; i < NPTEENTRY; i++)
+    {
+        if (table[i] & PTE_V)
+        {
+            return 0;
+        }
+    }
+    return 1;
+}
+
 void exit_range(pde_t *pgdir, uintptr_t start, uintptr_t end)
 {
     assert(start % PGSIZE == 0 && end % PGSIZE == 0);
     assert(USER_ACCESS(start, end));
-
-    uintptr_t d1start, d0start;
-    int free_pt, free_pd0;
-    pde_t *pd0, *pt, pde1, pde0;
-    d1start = ROUNDDOWN(start, PDSIZE);
-    d0start = ROUNDDOWN(start, PTSIZE);
-    do
+    for (uintptr_t addr = ROUNDDOWN(start, PTSIZE); addr < end; addr += PTSIZE)
     {
-        // level 1 page directory entry
-        pde1 = pgdir[PDX1(d1start)];
-        // if there is a valid entry, get into level 0
-        // and try to free all page tables pointed to by
-        // all valid entries in level 0 page directory,
-        // then try to free this level 0 page directory
-        // and update level 1 entry
-        if (pde1 & PTE_V)
+        pde_t *upper = &pgdir[PDX1(addr)];
+        if (!(*upper & PTE_V))
         {
-            pd0 = page2kva(pde2page(pde1));
-            // try to free all page tables
-            free_pd0 = 1;
-            do
-            {
-                pde0 = pd0[PDX0(d0start)];
-                if (pde0 & PTE_V)
-                {
-                    pt = page2kva(pde2page(pde0));
-                    // try to free page table
-                    free_pt = 1;
-                    for (int i = 0; i < NPTEENTRY; i++)
-                        if (pt[i] & PTE_V)
-                        {
-                            free_pt = 0;
-                            break;
-                        }
-                    // free it only when all entry are already invalid
-                    if (free_pt)
-                    {
-                        free_page(pde2page(pde0));
-                        pd0[PDX0(d0start)] = 0;
-                    }
-                }
-                else
-                    free_pd0 = 0;
-                d0start += PTSIZE;
-            } while (d0start != 0 && d0start < d1start + PDSIZE && d0start < end);
-            // free level 0 page directory only when all pde0s in it are already invalid
-            if (free_pd0)
-            {
-                free_page(pde2page(pde1));
-                pgdir[PDX1(d1start)] = 0;
-            }
+            continue;
         }
-        d1start += PDSIZE;
-        d0start = d1start;
-    } while (d1start != 0 && d1start < end);
+        pde_t *middle = KADDR(PDE_ADDR(*upper));
+        pde_t *entry = &middle[PDX0(addr)];
+        if ((*entry & PTE_V) && page_table_empty(KADDR(PDE_ADDR(*entry))))
+        {
+            struct Page *pt = pde2page(*entry);
+            *entry = 0;
+            free_page(pt);
+        }
+        // A different VMA may still use another entry in this directory.
+        if (page_table_empty(middle))
+        {
+            struct Page *pd = pde2page(*upper);
+            *upper = 0;
+            free_page(pd);
+        }
+    }
 }
 
-
-//lab5 function3 YOUR CODE 
-
+//lab5 function3 2410250
+int copy_range(pde_t *to, pde_t *from, uintptr_t start, uintptr_t end, bool share)
+{
+    assert(start % PGSIZE == 0 && end % PGSIZE == 0 && USER_ACCESS(start, end));
+    while (start < end)
+    {
+        pte_t *src = get_pte(from, start, 0);
+        if (src == NULL)
+        {
+            start = ROUNDDOWN(start, PTSIZE) + PTSIZE;
+            continue;
+        }
+        if (*src & PTE_V)
+        {
+            struct Page *page = pte2page(*src);
+            uint32_t perm = *src & PTE_USER;
+            if (share)
+            {
+                int ret = page_insert(to, page, start, perm);
+                if (ret != 0)
+                {
+                    return ret;
+                }
+            }
+            else
+            {
+                struct Page *new_page = pgdir_alloc_page(to, start, perm);
+                if (new_page == NULL)
+                {
+                    return -E_NO_MEM;
+                }
+                memcpy(page2kva(new_page), page2kva(page), PGSIZE);
+            }
+        }
+        start += PGSIZE;
+    }
+    return 0;
+}
 
 //lab4 请补充你在lab4中的代码
 int page_insert(pde_t *pgdir, struct Page *page, uintptr_t la, uint32_t perm)
@@ -567,14 +583,14 @@ static void check_boot_pgdir(void)
     cprintf("check_boot_pgdir() succeeded!\n");
 }
 
-// perm2str - use string 'u,r,w,-' to present the permission
+// User/supervisor and read/write/execute bits of a leaf entry.
 static const char *perm2str(int perm)
 {
-    static char str[4];
-    str[0] = (perm & PTE_U) ? 'u' : '-';
-    str[1] = 'r';
+    static char str[5];
+    str[0] = (perm & PTE_U) ? 'u' : 's';
+    str[1] = (perm & PTE_R) ? 'r' : '-';
     str[2] = (perm & PTE_W) ? 'w' : '-';
-    str[3] = '\0';
+    str[3] = (perm & PTE_X) ? 'x' : '-';
     return str;
 }
 
@@ -621,4 +637,41 @@ static int get_pgtable_items(size_t left, size_t right, size_t start,
         return perm;
     }
     return 0;
+}
+
+
+// List the mapped virtual ranges. At the last level, group adjacent pages
+// with identical permissions. A large-page leaf ends the walk early.
+static void print_table(pte_t *table, uintptr_t base, unsigned level)
+{
+    const uintptr_t span = (uintptr_t)PGSIZE << (9 * level);
+    size_t i = 0;
+    while (i < NPTEENTRY)
+    {
+        size_t first = i, limit = i + 1;
+        if (level == 0)
+        {
+            if (!get_pgtable_items(0, NPTEENTRY, i, table, &first, &limit))
+                break;
+        }
+        pte_t pte = table[first];
+        i = limit;
+        if (!(pte & PTE_V))
+            continue;
+
+        uintptr_t va = base + first * span;
+        if (level == 2 && (va & ((uintptr_t)1 << 38)))
+            va |= ~(((uintptr_t)1 << 39) - 1);
+        if (pte & (PTE_R | PTE_W | PTE_X))
+            cprintf("%016lx-%016lx %s\n", va, va + (limit - first) * span - 1,
+                    perm2str(pte));
+        else if (level > 0)
+            print_table(KADDR(PTE_ADDR(pte)), va, level - 1);
+    }
+}
+
+void print_pgdir(void)
+{
+    uintptr_t root_pa = (read_csr(satp) & SATP64_PPN) << PGSHIFT;
+    print_table(KADDR(root_pa), 0, 2);
 }

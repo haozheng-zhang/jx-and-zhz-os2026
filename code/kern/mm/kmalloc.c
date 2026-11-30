@@ -205,6 +205,19 @@ kmalloc_init(void)
 	cprintf("kmalloc_init() succeeded!\n");
 }
 
+// Free bytes retained in SLOB cannot be counted by nr_free_pages().
+size_t
+slob_free_bytes(void)
+{
+    bool intr_flag;
+    local_intr_save(intr_flag);
+    size_t bytes = 0;
+    for (slob_t *b = arena.next; b != &arena; b = b->next)
+        bytes += (size_t)b->units * SLOB_UNIT;
+    local_intr_restore(intr_flag);
+    return bytes;
+}
+
 size_t
 slob_allocated(void)
 {
