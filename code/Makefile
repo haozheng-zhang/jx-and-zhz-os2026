@@ -158,7 +158,24 @@ KSRCDIR		+= kern/init \
 
 KCFLAGS		+= $(addprefix -I,$(KINCLUDE))
 
+# Select the policy for sched_init. Both classes are built for the course tests.
+SCHED ?= stride
+ifeq ($(SCHED),stride)
+SCHED_CLASS := stride_sched_class
+else ifeq ($(SCHED),rr)
+SCHED_CLASS := default_sched_class
+else
+$(error SCHED must be rr or stride)
+endif
+KCFLAGS += -DLAB6_SCHED_CLASS=$(SCHED_CLASS)
 $(call add_files_cc,$(call listf_cc,$(KSRCDIR)),kernel,$(KCFLAGS))
+
+# Rebuild the binding when switching policies in an existing build directory.
+$(OBJDIR)/kern/schedule/sched.o: $(OBJDIR)/.sched-$(SCHED)
+$(OBJDIR)/.sched-$(SCHED):
+	@$(MKDIR) $(OBJDIR)
+	@$(RM) $(OBJDIR)/.sched-rr $(OBJDIR)/.sched-stride
+	@touch $@
 
 KOBJS	= $(call read_packet,kernel libs)
 

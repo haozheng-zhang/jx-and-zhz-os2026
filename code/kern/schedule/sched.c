@@ -52,7 +52,7 @@ void sched_init(void)
 {
     list_init(&timer_list);
 
-    sched_class = &default_sched_class;
+    sched_class = &LAB6_SCHED_CLASS;
 
     rq = &__rq;
     rq->max_time_slice = MAX_TIME_SLICE;
@@ -91,24 +91,16 @@ void schedule(void)
     local_intr_save(intr_flag);
     current->need_resched = 0;
 
-    list_entry_t *last = current == idleproc ? &proc_list : &current->list_link;
-    list_entry_t *le = last;
-    struct proc_struct *next = NULL;
-    do
+    if (current->state == PROC_RUNNABLE)
     {
-        le = list_next(le);
-        if (le != &proc_list)
-        {
-            struct proc_struct *proc = le2proc(le, list_link);
-            if (proc->state == PROC_RUNNABLE)
-            {
-                next = proc;
-                break;
-            }
-        }
-    } while (le != last);
-
-    if (next == NULL)
+        sched_class_enqueue(current);
+    }
+    struct proc_struct *next = sched_class_pick_next();
+    if (next != NULL)
+    {
+        sched_class_dequeue(next);
+    }
+    else
     {
         next = idleproc;
     }

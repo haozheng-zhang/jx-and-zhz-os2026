@@ -113,3 +113,25 @@ Post-Condition：
 Requirements：
 
 在实验三已有的定时器分支中继续设置下一次时钟事件、递增时钟计数，并在 current 有效时调用统一的 sched_class_proc_tick(current)，由当前调度类决定如何处理时间片，而不是在中断处理函数中直接实现某一种调度算法。不能删除其他中断原因的处理逻辑，不能在中断处理函数中直接写死某一种调度算法；应保持时钟事件能够持续触发，并在 current 有效时调用调度框架提供的节拍接口。
+
+## 功能模块二 · Round Robin（2410250 张浩正）
+
+```text
+[PROMPT] 补齐 default_sched.c 的 RR 调度，把模块二注释里的学号写成 2410250。
+[RELY] 用现有的 run_queue、run_link 和链表函数，时间片用 MAX_TIME_SLICE。
+[GUARANTEE] 接好五个回调。新就绪的进程放队尾，选队首运行；出队时清掉队列归属并更新计数。
+[SPECIFICATION] 保留有效的剩余时间片，耗尽才请求调度。检查空队列、重复入队和三个进程轮转，再用 QEMU 4.1.1 跑 priority 和 make SCHED=rr grade。
+```
+
+## 功能模块三 · Stride（2410250 张浩正）
+
+```text
+[PROMPT] 在 default_sched_stride.c 实现 Stride，把模块三注释里的学号写成 2410250。
+[RELY] 复用现有斜堆和 sched_class 接口，用 32 位无符号数保存累计 stride。
+[GUARANTEE] 每次选累计值最小的进程，按 BIG_STRIDE / 权重增加步长。权重为 0 按 1 处理，步长至少为 1。
+[SPECIFICATION] 检查计数回绕、空堆、出队重入和时间片耗尽。让权重 1 到 5 的进程运行同一个 priority 程序，和 RR 对照，保留实际输出并跑 make grade。
+```
+
+### 联调追问
+
+RR 已经能编译，但第一个子进程退出时触发了重复入队断言。顺着 wakeup_proc 和 schedule 检查进程在哪入队、在哪出队。把实际运行路径接到调度类上，再比较两种策略的串口输出。
